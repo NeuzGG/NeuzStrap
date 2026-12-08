@@ -72,14 +72,6 @@ namespace NeuzStrap.Launch
 
             GameBooster.TrimSelf();
 
-            // Update NeuzStrap itself quietly in the background; it takes effect next launch.
-            _ = Task.Run(async () =>
-            {
-                string tag = await AppUpdater.AutoUpdateAsync(_cts.Token).ConfigureAwait(false);
-                if (tag != null && !_disposed)
-                    _ui.Post(_ => Toast.Show("NeuzStrap updated", $"{tag} is installed and starts with your next launch.", null, 6), null);
-            });
-
             // Some Roblox builds reset their own priority while loading; nudge it again once.
             _ = Task.Delay(15000, _cts.Token).ContinueWith(t =>
             {
@@ -111,10 +103,31 @@ namespace NeuzStrap.Launch
             Logger.Info("PlaySession", $"Roblox closed (exit code {exitCode}{(diedIn != null ? ", was in a game" : "")}), cleaning up");
             Cleanup();
 
-            if (diedIn != null && exitCode != 0 && _s.RejoinAfterCrash && !_cts.IsCancellationRequested)
-                OfferRejoin(diedIn);
+            bool rejoined = diedIn != null && exitCode != 0 && _s.RejoinAfterCrash && !_cts.IsCancellationRequested
+                            && OfferRejoin(diedIn);
+            // A rejoin starts a fresh NeuzStrap for the new game; don't download or clean behind its back.
+            if (rejoined) return;
 
+            await UpdateSelfAsync();
             await RunScheduledCleanupAsync();
+        }
+
+        /// <summary>
+        /// Updates NeuzStrap itself, after you finish playing. It used to download during the game, which
+        /// on a slow connection or a single-disk laptop is exactly the stutter we're trying to remove.
+        /// </summary>
+        async Task UpdateSelfAsync()
+        {
+            try
+            {
+                string tag = await AppUpdater.AutoUpdateAsync(_cts.Token).ConfigureAwait(true);
+                if (tag != null && !_disposed)
+                {
+                    Toast.Show("NeuzStrap updated", $"{tag} is installed and starts with your next launch.", null, 6);
+                    await Task.Delay(3000).ConfigureAwait(true);
+                }
+            }
+            catch (Exception ex) { Logger.Warn("PlaySession", "Background update failed: " + ex.Message); }
         }
 
         static int ExitCodeOf(Process p)
@@ -123,7 +136,7 @@ namespace NeuzStrap.Launch
         }
 
         /// <summary>Roblox died mid-game: offer to drop straight back into the same server.</summary>
-        void OfferRejoin(GameSession session)
+        bool OfferRejoin(GameSession session)
         {
             string name = string.IsNullOrEmpty(_currentName) ? "your game" : _currentName;
             State.Reload();
@@ -134,13 +147,12 @@ namespace NeuzStrap.Launch
             bool rejoin = Dialog.Confirm(null, "Roblox closed unexpectedly",
                 $"You were playing {name}. Want to jump back into the same server?",
                 "Rejoin", "Not now", danger: false, topMost: true);
-            if (!rejoin) return;
+            if (!rejoin) return false;
 
-            if (Launcher.PlayRoblox(session.DeepLink))
-            {
-                State.Current.LastCrash = new CrashInfo();
-                State.Save();
-            }
+            if (!Launcher.PlayRoblox(session.DeepLink)) return false;
+            State.Current.LastCrash = new CrashInfo();
+            State.Save();
+            return true;
         }
 
         /// <summary>The scheduled tidy-up, done after you finish playing so it never slows a launch down.</summary>
@@ -192,20 +204,8 @@ namespace NeuzStrap.Launch
                 _tray.Text = Trim("NeuzStrap - " + details.Name, 63);
             }
 
-            if (_s.DiscordRichPresence)
-            {
-                try
-                {
-                    if (_discord == null || !_discord.IsConnected)
-                    {
-                        _discord?.Dispose();
-                        _discord = new DiscordRpc(_s.EffectiveDiscordApplicationId);
-                        await _discord.ConnectAsync().ConfigureAwait(true);
-                    }
-                    _discord.SetActivity(DiscordRpc.BuildActivity(g, details, _s.DiscordShowGameButton, _s.DiscordShowJoinButton));
-                }
-                catch (Exception ex) { Logger.Warn("PlaySession", "Discord update failed: " + ex.Message); }
-            }
+            // Not awaited: it may keep retrying for a while, and the server notice and history shouldn't wait.
+            if (_s.DiscordRichPresence) _ = ShowOnDiscordAsync(g, details);
 
             ServerInfo server = null;
             if (_s.ServerLocationNotice || _s.ActivityTracking)
@@ -241,6 +241,38 @@ namespace NeuzStrap.Launch
                 State.Save();
             }
             GameBooster.TrimSelf();
+        }
+
+        /// <summary>
+        /// Puts the current game on the Discord profile. If Discord isn't open yet (plenty of people start
+        /// Roblox first) it quietly tries again a few times while you're still in the same server.
+        /// </summary>
+        async Task ShowOnDiscordAsync(GameSession g, GameDetails details)
+        {
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                if (_disposed || _current != g) return;
+                try
+                {
+                    if (_discord == null || !_discord.IsConnected)
+                    {
+                        _discord?.Dispose();
+                        _discord = new DiscordRpc(_s.EffectiveDiscordApplicationId);
+                        await _discord.ConnectAsync().ConfigureAwait(true);
+                    }
+                    if (_disposed || _current != g) return;
+                    if (_discord.IsConnected)
+                    {
+                        _discord.SetActivity(DiscordRpc.BuildActivity(g, details, _s.DiscordShowGameButton, _s.DiscordShowJoinButton));
+                        return;
+                    }
+                }
+                catch (Exception ex) { Logger.Warn("PlaySession", "Discord update failed: " + ex.Message); }
+
+                try { await Task.Delay(30000, _cts.Token).ConfigureAwait(true); }
+                catch (OperationCanceledException) { return; }
+            }
+            Logger.Info("PlaySession", "Giving up on Discord for this game (it never came online)");
         }
 
         void OnGameLeft(GameSession g)

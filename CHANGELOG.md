@@ -1,5 +1,28 @@
 # Changelog
 
+## v1.4.0 (2026-12-08)
+
+Bug fix and performance release.
+
+- **Fixed: Discord Rich Presence (and everything else that watches your game).** Roblox writes a second log file
+  whose name also contains `_Player_`, for its crash handler, and it appears a moment *after* the real one.
+  NeuzStrap followed that one, so it never saw you join a game: no Discord presence, no server-location notice,
+  no game history and no rejoin-after-crash offer. It now always follows the game's own log.
+- Fixed: Discord was connected to on the UI thread. With Discord closed that froze NeuzStrap for up to 2.5 seconds
+  right while the game was loading. It now connects in the background.
+- New: if Discord isn't running yet when you join (common when Roblox is started first), NeuzStrap quietly tries
+  again a few times instead of giving up for the whole game.
+- **Less lag while you play:**
+  - Background updates of NeuzStrap itself now download *after* you finish playing, not during the game.
+    On a slow connection or a laptop with one disk, that download was a source of stutter.
+  - The on-screen overlay got much cheaper: the game window is looked up once instead of every frame, its panel
+    is drawn into one reused bitmap with cached fonts, and key polling no longer allocates.
+  - The overlay now slows itself down when it isn't on screen (alt-tabbed or still loading), and eases off by
+    itself on a PC where drawing a frame is expensive, so the game keeps the frames.
+  - The rainbow animates by the clock, so it looks the same at any refresh rate.
+- Fixed: after a rejoin, the clean-up and update that run "when you finish playing" no longer run behind the
+  new game's back.
+
 ## v1.3.0 (2026-09-23)
 
 - New: **rejoin after a crash**. If Roblox closes unexpectedly while you're in a game, NeuzStrap offers to put you

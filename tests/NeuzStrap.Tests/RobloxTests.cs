@@ -293,6 +293,18 @@ namespace NeuzStrap.Tests
         }
 
         [Fact]
+        public void Follows_the_game_log_and_never_the_crash_handlers()
+        {
+            // Regression (v1.4.0): Roblox's crash handler writes a second "_Player_" log, created a second
+            // after the real one, so "newest first" followed it and nothing was ever detected - no Discord
+            // presence, no server notice, no history, no rejoin offer.
+            Assert.True(ActivityWatcher.IsPlayerLog("0.749.0.7491426_20261208T095946Z_Player_5CA4B_last.log"));
+            Assert.False(ActivityWatcher.IsPlayerLog("0.749.0.7491426_20261208T095947Z_Player_0F16A_CrashHandler_last.log"));
+            Assert.False(ActivityWatcher.IsPlayerLog("0.749.0.7491426_20261208T103926Z_Studio_4E83D_last.log"));
+            Assert.False(ActivityWatcher.IsPlayerLog(""));
+        }
+
+        [Fact]
         public void Redacts_join_tickets()
         {
             string redacted = RobloxProcess.Redact("roblox-player:1+launchmode:play+gameinfo:TOPSECRET+launchtime:1");

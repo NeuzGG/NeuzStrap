@@ -77,7 +77,7 @@ playable on a weak PC?**
 - **FastFlag editor** that marks which flags Roblox accepts, with import from JSON or straight from Bloxstrap.
 
 ### 🔧 A solid bootstrapper
-- **Updates itself** from GitHub Releases in the background, so you always have the newest version without doing anything.
+- **Updates itself** from GitHub Releases after you finish playing (never during a game), so you always have the newest version without doing anything.
 - Downloads Roblox from **Roblox's official servers** with MD5 checks, 3 parallel downloads, **resumable** files and automatic mirror fallback.
 - Checks free disk space first, keeps playing on your current version if an update fails, and works offline once installed.
 - Takes the Play button back if the official launcher grabs it, and can make the official "Roblox Player" shortcuts open

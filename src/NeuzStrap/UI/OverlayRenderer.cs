@@ -46,7 +46,16 @@ namespace NeuzStrap.UI
         /// <summary>The plain color used when the rainbow is off (the rainbow uses a gradient brush instead).</summary>
         public static Color Highlight(Settings s, float hue) => s.OverlayRainbow ? FromHsv(hue, 0.8, 1.0) : Theme.Accent;
 
-        public static Bitmap Render(Settings s, OverlayState state, float hue, float dpiScale = 1f)
+        public static Bitmap Render(Settings s, OverlayState state, float hue, float dpiScale = 1f) =>
+            Render(s, state, hue, dpiScale, null);
+
+        /// <summary>
+        /// Draws the panel. <paramref name="reuse"/> is an earlier bitmap from this method: when it is still
+        /// the right size it is painted over instead of allocating a new one, which is what the in-game
+        /// overlay wants (a fresh 32-bit bitmap several times a second is pure garbage on a weak PC).
+        /// The returned bitmap may be that same instance, so never dispose it while still passing it in.
+        /// </summary>
+        public static Bitmap Render(Settings s, OverlayState state, float hue, float dpiScale, Bitmap reuse)
         {
             float f = ScaleFor(s.OverlayScale) * dpiScale;
             int S(int px) => Math.Max(1, (int)Math.Round(px * f));
@@ -58,8 +67,8 @@ namespace NeuzStrap.UI
             bool showCps = s.OverlayCps;
             bool showKps = s.OverlayKps;
 
-            using (var cpsFont = new Font("Segoe UI", S(14), FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var keyFont = new Font("Segoe UI", S(11), FontStyle.Bold, GraphicsUnit.Pixel))
+            // Cached: creating two GDI fonts per frame showed up as stutter on low-end laptops.
+            Font cpsFont = BoldFont(S(14)), keyFont = BoldFont(S(11));
             {
                 string cpsText = showCps && showKps ? $"{state.LeftCps} CPS  \u00B7  {state.Kps} KPS"
                                : showCps ? $"{state.LeftCps} CPS"
@@ -101,7 +110,9 @@ namespace NeuzStrap.UI
                 int width = Math.Max(S(56), Math.Max(cpsWidth, keysWidth) + pad * 2);
                 int height = Math.Max(S(28), pad * 2 + cpsHeight + (cpsText != null && showKeys ? gap : 0) + keysHeight);
 
-                var bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+                Bitmap bmp = reuse != null && reuse.Width == width && reuse.Height == height
+                    ? reuse
+                    : new Bitmap(width, height, PixelFormat.Format32bppArgb);
                 using (var g = Graphics.FromImage(bmp))
                 {
                     g.Clear(Color.Transparent);
@@ -146,6 +157,19 @@ namespace NeuzStrap.UI
                     }
                 }
                 return bmp;
+            }
+        }
+
+        static readonly Dictionary<int, Font> FontCache = new Dictionary<int, Font>();
+
+        /// <summary>A bold Segoe UI of this pixel size, created once and kept for the app's lifetime.</summary>
+        static Font BoldFont(int px)
+        {
+            lock (FontCache)
+            {
+                if (!FontCache.TryGetValue(px, out Font font))
+                    FontCache[px] = font = new Font("Segoe UI", px, FontStyle.Bold, GraphicsUnit.Pixel);
+                return font;
             }
         }
 

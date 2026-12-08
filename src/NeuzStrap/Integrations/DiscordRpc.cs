@@ -37,7 +37,9 @@ namespace NeuzStrap.Integrations
                 try
                 {
                     pipe = new NamedPipeClientStream(".", "discord-ipc-" + i, PipeDirection.InOut, PipeOptions.Asynchronous);
-                    pipe.Connect(250);
+                    // Connect blocks, and with Discord closed that is 10 pipes x 250 ms. Never on the UI
+                    // thread: this runs while Roblox is loading and would freeze the tray and notices.
+                    await Task.Run(() => pipe.Connect(250)).ConfigureAwait(false);
                     _pipe = pipe;
                     Send(OpHandshake, new Dictionary<string, object> { ["v"] = 1L, ["client_id"] = _clientId });
 
@@ -100,8 +102,10 @@ namespace NeuzStrap.Integrations
             body.CopyTo(frame, 8);
             lock (_writeLock)
             {
-                _pipe.Write(frame, 0, frame.Length);
-                _pipe.Flush();
+                var pipe = _pipe;
+                if (pipe == null) return; // Discord closed between the check and the write
+                pipe.Write(frame, 0, frame.Length);
+                pipe.Flush();
             }
         }
 

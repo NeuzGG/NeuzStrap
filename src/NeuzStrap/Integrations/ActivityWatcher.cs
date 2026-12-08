@@ -103,6 +103,7 @@ namespace NeuzStrap.Integrations
                     if (Directory.Exists(Paths.RobloxLogs))
                     {
                         var file = new DirectoryInfo(Paths.RobloxLogs).GetFiles("*_Player_*.log")
+                            .Where(f => IsPlayerLog(f.Name))
                             .Where(f => f.CreationTimeUtc >= launchedUtc.AddSeconds(-10))
                             .OrderByDescending(f => f.CreationTimeUtc)
                             .FirstOrDefault();
@@ -114,6 +115,22 @@ namespace NeuzStrap.Integrations
                 try { await Task.Delay(500, ct).ConfigureAwait(false); } catch (OperationCanceledException) { return null; }
             }
             return null;
+        }
+
+        /// <summary>
+        /// True for the Roblox player's own log, false for the crash handler's.
+        ///
+        /// Roblox writes a second file next to the real log whose name also contains "_Player_":
+        ///   0.749.0_20261208T095946Z_Player_5CA4B_last.log              <- the game log (join entries live here)
+        ///   0.749.0_20261208T095947Z_Player_0F16A_CrashHandler_last.log <- the crash handler, created a second later
+        /// It is created later, so "newest first" used to pick the crash handler and nothing was ever
+        /// detected: no Discord presence, no server notice, no history, no rejoin offer.
+        /// </summary>
+        internal static bool IsPlayerLog(string fileName)
+        {
+            if (string.IsNullOrEmpty(fileName)) return false;
+            if (fileName.IndexOf("_Player_", StringComparison.OrdinalIgnoreCase) < 0) return false;
+            return fileName.IndexOf("CrashHandler", StringComparison.OrdinalIgnoreCase) < 0;
         }
 
         internal void HandleLine(string line)

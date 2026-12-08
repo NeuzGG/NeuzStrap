@@ -30,6 +30,30 @@ namespace NeuzStrap.Tests
         }
 
         [Fact]
+        public void Reuses_the_same_bitmap_while_the_panel_keeps_its_size()
+        {
+            // The in-game overlay redraws several times a second; allocating a fresh 32-bit bitmap each
+            // time is garbage a weak PC can't spare.
+            var s = new Settings { Overlay = true, OverlayCps = true, OverlayKeys = true };
+            var labels = new[] { "W", "A", "S", "D" };
+            var idle = new OverlayState { Labels = labels, Keys = new bool[4] };
+            var held = new OverlayState { Labels = labels, Keys = new[] { true, false, false, false } };
+
+            Bitmap first = OverlayRenderer.Render(s, idle, 0f, 1f, null);
+            try
+            {
+                Bitmap second = OverlayRenderer.Render(s, held, 20f, 1f, first);
+                Assert.Same(first, second);
+
+                // A panel of a different size must not be painted into the old bitmap.
+                var big = new Settings { Overlay = true, OverlayCps = true, OverlayKeys = true, OverlayScale = OverlaySize.Large };
+                using (Bitmap third = OverlayRenderer.Render(big, idle, 0f, 1f, first))
+                    Assert.NotSame(first, third);
+            }
+            finally { first.Dispose(); }
+        }
+
+        [Fact]
         public void Draws_cps_and_keys_and_highlights_held_keys()
         {
             // keys only, so the (always accent-colored) CPS text doesn't take part in this check

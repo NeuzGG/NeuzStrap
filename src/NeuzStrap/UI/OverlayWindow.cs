@@ -17,10 +17,19 @@ namespace NeuzStrap.UI
     /// </summary>
     public sealed class OverlayWindow : Form
     {
+        // How often the overlay refreshes. Visible: fast enough to feel instant. Hidden (alt-tabbed, or the
+        // game is still loading): a slow heartbeat, so an overlay nobody can see costs nothing.
+        const int VisibleInterval = 40, HiddenInterval = 250, SlowInterval = 80;
+
         readonly Process _roblox;
         readonly Settings _s = Settings.Current;
         readonly InputMonitor _input;
-        readonly Timer _timer = new Timer { Interval = 33 };
+        readonly Timer _timer = new Timer { Interval = VisibleInterval };
+        readonly Stopwatch _clock = Stopwatch.StartNew();
+        IntPtr _gameWindow = IntPtr.Zero;
+        Bitmap _buffer;
+        long _lastFrameMs;
+        double _frameCost;          // smoothed cost of one frame, in milliseconds
         float _hue;
         string _lastState = "";
 
@@ -61,28 +70,62 @@ namespace NeuzStrap.UI
         {
             if (HasExited(_roblox)) { Close(); return; }
 
-            try { _roblox.Refresh(); } catch { } // the game window doesn't exist yet right after launching
-            IntPtr game = _roblox.MainWindowHandle;
+            IntPtr game = GameWindow();
             if (game == IntPtr.Zero || !IsForeground(game) || !GetWindowRect(game, out RECT r) || r.Width <= 0)
             {
                 if (Visible) Hide();
+                SetInterval(HiddenInterval);
                 return;
             }
 
+            long now = _clock.ElapsedMilliseconds;
+            long elapsed = _lastFrameMs == 0 ? _timer.Interval : Math.Min(now - _lastFrameMs, 250);
+            _lastFrameMs = now;
+
             _input.Poll();
-            if (_s.OverlayRainbow) _hue = (_hue + 1.6f) % 360f;
+            // Hue by wall clock, not per frame, so a slower refresh doesn't slow the rainbow down.
+            if (_s.OverlayRainbow) _hue = (_hue + elapsed * 0.05f) % 360f;
 
             string state = $"{_input.LeftCps}/{_input.RightCps}/{_input.Kps}/{KeyMask()}/{(_s.OverlayRainbow ? (int)_hue : 0)}/{r.Left},{r.Top},{r.Width},{r.Height}";
-            if (state == _lastState && Visible) return; // nothing changed, don't repaint
+            if (state == _lastState && Visible) { SetInterval(PreferredInterval()); return; } // nothing changed, don't repaint
             _lastState = state;
 
-            using (var bmp = Render())
+            long before = _clock.ElapsedMilliseconds;
+            _buffer = Render(_buffer);
+            var pos = AnchorTo(r, _buffer.Size);
+            Bounds = new Rectangle(pos, _buffer.Size);
+            if (!Visible) Show();
+            ApplyBitmap(_buffer);
+
+            // Back off by itself on a PC where drawing is expensive: better a slightly choppier counter
+            // than frames stolen from the game.
+            _frameCost = _frameCost * 0.8 + (_clock.ElapsedMilliseconds - before) * 0.2;
+            SetInterval(PreferredInterval());
+        }
+
+        /// <summary>Normally snappy; eased off when a frame costs more than a couple of milliseconds.</summary>
+        int PreferredInterval() => _frameCost > 4 ? SlowInterval : VisibleInterval;
+
+        void SetInterval(int ms)
+        {
+            if (_timer.Interval != ms) _timer.Interval = ms;
+        }
+
+        /// <summary>
+        /// The game's window handle, looked up once. Process.MainWindowHandle walks every top-level window
+        /// in the session, so asking for it on every frame was itself a measurable cost.
+        /// </summary>
+        IntPtr GameWindow()
+        {
+            if (_gameWindow != IntPtr.Zero && IsWindow(_gameWindow)) return _gameWindow;
+            _gameWindow = IntPtr.Zero;
+            try
             {
-                var pos = AnchorTo(r, bmp.Size);
-                Bounds = new Rectangle(pos, bmp.Size);
-                if (!Visible) Show();
-                ApplyBitmap(bmp);
+                _roblox.Refresh(); // the game window doesn't exist yet right after launching
+                _gameWindow = _roblox.MainWindowHandle;
             }
+            catch { }
+            return _gameWindow;
         }
 
         int KeyMask()
@@ -116,7 +159,7 @@ namespace NeuzStrap.UI
 
         int Scale(int px) => Math.Max(1, (int)Math.Round(px * OverlayRenderer.ScaleFor(_s.OverlayScale) * Theme.Scale));
 
-        Bitmap Render()
+        Bitmap Render(Bitmap reuse)
         {
             var keys = new bool[_input.KeyCount];
             for (int i = 0; i < keys.Length; i++) keys[i] = _input.IsDown(i);
@@ -130,7 +173,7 @@ namespace NeuzStrap.UI
                 Labels = _input.Labels,
                 Names = _input.Names,
             };
-            return OverlayRenderer.Render(_s, state, _hue, Theme.Scale);
+            return OverlayRenderer.Render(_s, state, _hue, Theme.Scale, reuse);
         }
 
         static bool HasExited(Process p)
@@ -182,6 +225,7 @@ namespace NeuzStrap.UI
             {
                 _timer.Stop();
                 _timer.Dispose();
+                if (_buffer != null) { _buffer.Dispose(); _buffer = null; }
             }
             base.Dispose(disposing);
         }
@@ -206,6 +250,7 @@ namespace NeuzStrap.UI
         struct BLENDFUNCTION { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
 
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
         [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr hWnd, out int processId);
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
         [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hWnd);

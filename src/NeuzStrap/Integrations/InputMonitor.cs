@@ -25,6 +25,7 @@ namespace NeuzStrap.Integrations
 
         readonly WatchedKey[] _keys;
         readonly bool[] _down;
+        readonly string[] _labels, _names;
         readonly Queue<long> _leftClicks = new Queue<long>();
         readonly Queue<long> _rightClicks = new Queue<long>();
         readonly Queue<long> _keyPresses = new Queue<long>();
@@ -36,11 +37,14 @@ namespace NeuzStrap.Integrations
                 .Select(n => new WatchedKey { Name = n, Label = KeyNames.Label(n), Vk = KeyNames.ToVirtualKey(n) })
                 .ToArray();
             _down = new bool[_keys.Length];
+            // Built once: the overlay reads these on every frame.
+            _labels = _keys.Select(k => k.Label).ToArray();
+            _names = _keys.Select(k => k.Name).ToArray();
         }
 
         public int KeyCount => _keys.Length;
-        public string[] Labels => _keys.Select(k => k.Label).ToArray();
-        public string[] Names => _keys.Select(k => k.Name).ToArray();
+        public string[] Labels => _labels;
+        public string[] Names => _names;
         public bool IsDown(int index) => _down[index];
         public bool LeftMouseDown { get; private set; }
         public bool RightMouseDown { get; private set; }
@@ -53,23 +57,23 @@ namespace NeuzStrap.Integrations
         public void Poll()
         {
             // Read every key we care about once: the "pressed since last call" bit is cleared on read.
-            var states = new Dictionary<int, short>();
-            short Read(int vk)
-            {
-                if (!states.TryGetValue(vk, out short st)) states[vk] = st = GetAsyncKeyState(vk);
-                return st;
-            }
-
+            // No allocation here at all - this runs several times a second while the game is on screen.
             long now = _clock.ElapsedMilliseconds;
+            short left = 0, right = 0;
+            bool haveLeft = false, haveRight = false;
 
             for (int i = 0; i < _keys.Length; i++)
             {
-                short st = Read(_keys[i].Vk);
+                int vk = _keys[i].Vk;
+                short st = GetAsyncKeyState(vk);
+                if (vk == VkLeftMouse) { left = st; haveLeft = true; }
+                else if (vk == VkRightMouse) { right = st; haveRight = true; }
                 _down[i] = (st & 0x8000) != 0;
                 if ((st & 0x0001) != 0) _keyPresses.Enqueue(now);
             }
 
-            short left = Read(VkLeftMouse), right = Read(VkRightMouse);
+            if (!haveLeft) left = GetAsyncKeyState(VkLeftMouse);
+            if (!haveRight) right = GetAsyncKeyState(VkRightMouse);
             LeftMouseDown = (left & 0x8000) != 0;
             RightMouseDown = (right & 0x8000) != 0;
             if ((left & 0x0001) != 0) _leftClicks.Enqueue(now);
